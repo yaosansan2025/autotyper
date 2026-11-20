@@ -175,16 +175,22 @@
     current = undefined;
     session.controller.abort();
     try {
-      if (!fixTypo(session)) message += ' 请检查最后一个字。';
+      if (!session.native && !fixTypo(session)) message += ' 请检查最后一个字。';
     } finally {
       session.overlay.host.remove();
       state = { phase, message };
+    }
+    if (session.native) {
+      const finalState = state;
+      void session.native.close().then(result => {
+        if (state === finalState && result === 'check-typo') state.message += ' 请检查最后一个字。';
+      });
     }
   }
 
   function stop() {
     if (!current) return;
-    finish(current, 'stopped', current.target ? '已停止打字。' : '已取消选择位置。');
+    finish(current, 'stopped', current.target || current.native ? '已停止打字。' : '已取消选择位置。');
   }
 
   function delay(ms, signal) {
@@ -200,36 +206,119 @@
     });
   }
 
+  function connectDocumentInput() {
+    const port = chrome.runtime.connect({ name: 'document-typing' });
+    const requests = new Map();
+    let nextId = 0;
+    let connected = true;
+    port.onMessage.addListener(({ id, result }) => {
+      requests.get(id)?.(result);
+      requests.delete(id);
+    });
+    port.onDisconnect.addListener(() => {
+      void chrome.runtime.lastError;
+      connected = false;
+      for (const resolve of requests.values()) resolve('error');
+      requests.clear();
+    });
+    function request(action, text) {
+      if (!connected) return Promise.resolve('error');
+      const id = ++nextId;
+      return new Promise(resolve => {
+        requests.set(id, resolve);
+        try {
+          port.postMessage({ id, action, text });
+        } catch {
+          requests.delete(id);
+          resolve('error');
+        }
+      });
+    }
+    return {
+      request,
+      async close() {
+        const result = await request('close');
+        port.disconnect();
+        return result;
+      },
+    };
+  }
+
+  async function documentEdit(session, action, character) {
+    const signal = session.controller.signal;
+    while (!signal.aborted) {
+      const result = await session.native.request(action, character);
+      if (result !== 'paused') return result;
+      await delay(100, signal);
+    }
+    return 'stopped';
+  }
+
   async function typeText(session) {
-    const { target, characters, controller: { signal } } = session;
+    const { target, characters, native, controller: { signal } } = session;
     const showProgress = count => publish(session, 'typing', `打字中 · ${count} / ${characters.length} 字`);
+    if (native) {
+      await delay(220, signal);
+      if (signal.aborted) return;
+      const result = await native.request('open');
+      if (signal.aborted) return;
+      if (result !== 'ok') {
+        const message = result === 'place-caret'
+          ? '请在可编辑的文档正文中放置光标，再打开面板开始。'
+          : '无法连接文档编辑器，请关闭此标签页的开发者工具后重试。';
+        finish(session, 'error', message);
+        return;
+      }
+    }
     showProgress(0);
     await delay(120, signal);
     let count = 0;
     for (const character of characters) {
       if (signal.aborted) return;
-      if (!activeTarget(target)) {
+      if (!native && !activeTarget(target)) {
         stop();
         return;
       }
-      if (!fitsField(target, character)) {
+      if (!native && !fitsField(target, character)) {
         finish(session, 'error', '已达到输入框的字数限制。');
         return;
       }
 
-      const typo = session.settings.typos && Math.random() < 0.15 && captureCaret(target) && typoFor(character);
-      if (typo && edit(target, 'insertText', typo) && !signal.aborted) {
-        session.mistake = captureCaret(target);
+      const typo = session.settings.typos && Math.random() < 0.15
+        && (native ? count > 0 : captureCaret(target)) && typoFor(character);
+      const madeTypo = typo && (native
+        ? await documentEdit(session, 'mistake', typo)
+        : edit(target, 'insertText', typo));
+      if (madeTypo === 'stopped') {
+        stop();
+        return;
+      }
+      if (madeTypo === 'unconfirmed') {
+        finish(session, 'error', '文档没有确认错字输入，请检查最后一个字。');
+        return;
+      }
+      if ((madeTypo === true || madeTypo === 'ok') && !signal.aborted) {
+        if (!native) session.mistake = captureCaret(target);
         await delay(Math.max(110, 900 / session.settings.speed), signal);
         if (signal.aborted) return;
-        if (!session.mistake || !fixTypo(session)) {
+        const correction = native ? await documentEdit(session, 'backspace') : session.mistake && fixTypo(session);
+        if (correction === 'stopped') {
+          stop();
+          return;
+        }
+        if (correction !== 'ok' && correction !== true) {
           finish(session, 'error', '网页没有接受退格修正，请检查最后一个字。');
           return;
         }
         await delay(Math.max(55, 450 / session.settings.speed), signal);
       }
       if (signal.aborted) return;
-      if (!edit(target, 'insertText', character)) {
+      const inserted = native ? await documentEdit(session, 'insert', character) : edit(target, 'insertText', character);
+      if (inserted === 'stopped') {
+        stop();
+        return;
+      }
+      if (inserted !== 'ok' && inserted !== true) {
         finish(session, 'error', '网页没有接受下一字，请检查输入框和字数限制。');
         return;
       }
@@ -243,14 +332,19 @@
     finish(session, 'done', `打字完成 · 共 ${characters.length} 字。`);
   }
 
-  function selectLocation(text, settings) {
-    if (current?.target || !text) return;
+  function createSession(settings) {
     stop();
     const controller = new AbortController();
-    const { signal } = controller;
     const overlay = makeOverlay();
     const session = { settings: readSettings(settings), controller, overlay };
     current = session;
+    return session;
+  }
+
+  function selectLocation(text, settings) {
+    if (current?.target || current?.native || !text) return;
+    const session = createSession(settings);
+    const { overlay, controller: { signal } } = session;
     publish(session, 'selecting', '点击要打字的输入框 · Esc 取消');
 
     const selectionController = new AbortController();
@@ -308,9 +402,30 @@
     }, events);
   }
 
+  function startDocument(text, settings) {
+    if (current?.target || current?.native || !text || !documentModeForUrl(location.href)) return;
+    const session = createSession(settings);
+    const { overlay, controller: { signal } } = session;
+    session.characters = Array.from(segmenter.segment(text), item => item.segment);
+    session.native = connectDocumentInput();
+    publish(session, 'typing', '正在连接文档编辑器…');
+    const options = { capture: true, signal };
+    window.addEventListener('pointerdown', event => {
+      if (event.isTrusted && !event.composedPath().includes(overlay.host)) stop();
+    }, options);
+    window.addEventListener('keydown', event => {
+      if (event.isTrusted && event.key === 'Escape' && !event.isComposing) stop();
+    }, options);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) stop();
+    }, options);
+    void typeText(session).catch(() => finish(session, 'error', '文档输入已中断。'));
+  }
+
   chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (sender.id !== chrome.runtime.id || message?.channel !== 'auto-typing') return;
     if (message.command === 'select') selectLocation(message.text, message.settings);
+    if (message.command === 'document') startDocument(message.text, message.settings);
     if (message.command === 'options' && current) current.settings = readSettings(message.settings);
     if (message.command === 'stop') stop();
     respond(state);
