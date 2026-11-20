@@ -1,10 +1,11 @@
 {
   "manifest_version": 3,
   "name": "自动打字",
-  "version": "1.0.1",
-  "minimum_chrome_version": "102",
+  "version": "1.1.0",
+  "minimum_chrome_version": "125",
   "description": "在你选定的网页输入框里逐字输入，支持调速和模拟错字修正。",
-  "permissions": ["activeTab", "scripting", "storage"],
+  "permissions": ["activeTab", "scripting", "storage", "debugger"],
+  "background": { "service_worker": "document-input.js" },
   "action": {
     "default_title": "自动打字",
     "default_popup": "popup.html",

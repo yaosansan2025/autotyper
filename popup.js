@@ -9,6 +9,7 @@ const status = document.querySelector('#status');
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 let tabId;
+let documentMode;
 let state;
 let ready = false;
 let busy = false;
@@ -23,12 +24,18 @@ function render() {
   const selecting = state?.phase === 'selecting';
   textInput.disabled = typing || selecting;
   startButton.disabled = !ready || busy || typing || !textInput.value;
-  startButton.firstChild.nodeValue = selecting ? '返回网页选择位置 ' : '选择位置并开始 ';
+  let startLabel = '选择位置并开始 ';
+  if (selecting) startLabel = '返回网页选择位置 ';
+  if (documentMode) startLabel = '从文档光标开始 ';
+  startButton.firstChild.nodeValue = startLabel;
   stopButton.hidden = !typing && !selecting;
   stopButton.disabled = busy;
 
   status.dataset.error = Boolean(error || state?.phase === 'error');
-  const message = error || state?.message || '点击网页上的输入框即可开始，按 Esc 停止。';
+  const instructions = documentMode
+    ? '请先点击文档正文放置光标，再打开此面板开始。'
+    : '点击网页上的输入框即可开始，按 Esc 停止。';
+  const message = error || state?.message || instructions;
   if (status.textContent !== message) status.textContent = message;
 }
 
@@ -86,11 +93,11 @@ startButton.addEventListener('click', async () => {
   render();
   try {
     if (tabId === undefined) throw new Error('No active tab');
-    await chrome.scripting.executeScript({ target: { tabId }, files: ['typing.js'] });
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['document-mode.js', 'typing.js'] });
     const text = textInput.value;
     const settings = options();
     await chrome.storage.session.set({ draft: text });
-    state = await send('select', { text, settings });
+    state = await send(documentMode ? 'document' : 'select', { text, settings });
     window.close();
   } catch {
     error = '当前标签页无法启动自动打字，请打开一个普通网页后重试。';
@@ -121,6 +128,7 @@ async function initialize() {
       chrome.storage.session.get({ draft: '' }),
     ]);
     tabId = tabs[0]?.id;
+    documentMode = documentModeForUrl(tabs[0]?.url);
     textInput.value = draft;
     speedInput.value = preferences.speed;
     typosInput.checked = preferences.typos;
