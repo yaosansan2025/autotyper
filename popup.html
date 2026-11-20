@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>自动打字</title>
+  <link rel="stylesheet" href="popup.css">
+  <script src="popup.js" defer></script>
+</head>
+<body>
+  <header class="header">
+    <img src="icons/icon-48.png" alt="" width="40" height="40">
+    <h1>自动打字</h1>
+  </header>
+
+  <main>
+    <div class="field-heading">
+      <label for="text">输入内容</label>
+      <span id="count" class="count">0 字</span>
+    </div>
+    <textarea id="text" placeholder="输入或粘贴要打的文字…" spellcheck="false" aria-describedby="count"></textarea>
+
+    <div class="settings">
+      <div class="setting">
+        <div class="field-heading">
+          <label for="speed">打字速度</label>
+          <output class="speed-value" id="speed-value" for="speed">7 字/秒</output>
+        </div>
+        <input type="range" id="speed" min="1" max="25" value="7" aria-valuetext="7 字/秒">
+        <div class="range-labels" aria-hidden="true"><span>慢</span><span>快</span></div>
+      </div>
+      <div class="setting mistakes">
+        <div>
+          <label for="typos">模拟错字</label>
+          <p id="typos-description">偶尔打错一个字，退格后重打。</p>
+        </div>
+        <input type="checkbox" id="typos" role="switch" aria-describedby="typos-description" checked>
+      </div>
+    </div>
+
+    <div class="actions">
+      <button type="button" id="start" class="primary" disabled>选择位置并开始 <span aria-hidden="true">→</span></button>
+      <button type="button" id="stop" class="secondary" hidden>停止</button>
+    </div>
+    <p id="status" class="status" role="status">点击网页上的输入框即可开始，按 Esc 停止。</p>
+  </main>
+</body>
+</html>
