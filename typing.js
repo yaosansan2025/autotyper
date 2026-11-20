@@ -217,7 +217,7 @@
         return;
       }
 
-      const typo = session.settings.typos && Math.random() < 0.08 && captureCaret(target) && typoFor(character);
+      const typo = session.settings.typos && Math.random() < 0.15 && captureCaret(target) && typoFor(character);
       if (typo && edit(target, 'insertText', typo) && !signal.aborted) {
         session.mistake = captureCaret(target);
         await delay(Math.max(110, 900 / session.settings.speed), signal);
